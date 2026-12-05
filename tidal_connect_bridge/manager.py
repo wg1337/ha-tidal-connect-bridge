@@ -159,6 +159,10 @@ def log_listening_ports(delay: float) -> None:
 
 
 # --------------------------------------------------------------------------- MA API
+class AirPlayReceiverMissing(RuntimeError):
+    """Music Assistant has no (running) AirPlay Receiver plugin."""
+
+
 class MusicAssistant:
     """Minimal client for the Music Assistant JSON API (POST /api)."""
 
@@ -254,6 +258,21 @@ class MusicAssistant:
             if p.get("domain") == "airplay_receiver":
                 return p.get("instance_id")
         return None
+
+    def setup_airplay_receiver(self) -> str:
+        """Add MA's AirPlay Receiver plugin (it needs no input) and return its instance id."""
+        step = self.call("config/providers/setup", provider_domain="airplay_receiver") or {}
+        result = step.get("result") or {}
+        if result.get("instance_id"):
+            return str(result["instance_id"])
+        if str(step.get("type", "")).lower() == "abort":
+            if step.get("reason") == "already_configured":
+                raise RuntimeError(
+                    "Music Assistant already has an AirPlay Receiver, but it isn't running. "
+                    "Switch it on under Settings > Plugins in Music Assistant"
+                )
+            raise RuntimeError(f"Music Assistant did not add the AirPlay Receiver: {step.get('reason')}")
+        raise RuntimeError(f"could not add the AirPlay Receiver in Music Assistant (last step: {step})")
 
     def airplay_connected_players(self, instance_id: str) -> list[str]:
         try:
@@ -1454,6 +1473,64 @@ class Manager:
             log_listening_ports(15)
             return t
 
+    def set_selection(self, wanted: dict[str, str]) -> None:
+        """Make exactly these players (player_id -> name) Tidal Connect devices.
+
+        With the AirPlay route, newly chosen players are added to MA's AirPlay Receiver and
+        players we added ourselves are taken out again, in one settings change (every change
+        restarts the receiver, which briefly interrupts anything playing through it)."""
+        with self.lock:
+            add = [pid for pid in wanted if pid not in self.targets]
+            remove = [pid for pid in self.targets if pid not in wanted]
+            free = [i for i in range(MAX_TARGETS) if i not in {t.slot for p, t in self.targets.items() if p not in remove}]
+            if len(add) > len(free):
+                raise RuntimeError(f"at most {MAX_TARGETS} Tidal Connect devices are supported")
+            new = [Target(self, pid, wanted[pid], slot, None, self.route) for pid, slot in zip(add, free)]
+            if self.route == "airplay" and (new or remove):
+                apid = self.find_airplay()
+                if not apid:
+                    raise AirPlayReceiverMissing(
+                        "the AirPlay Receiver plugin isn't set up in Music Assistant. Add it under Settings > Plugins, "
+                        "or set audio_route to vban on the add-on's Configuration tab"
+                    )
+                before = self.ma.airplay_connected_players(apid)
+                after = [p for p in before if not (p in remove and self.targets[p].airplay_added)]
+                for t in new:
+                    if t.player_id not in after:
+                        after.append(t.player_id)
+                        t.airplay_added = True
+                if after != before:
+                    self.ma.set_airplay_connected_players(apid, after)
+                    changed = [t.name for t in new if t.airplay_added] + [self.targets[p].name for p in remove if p not in after]
+                    log(f"AirPlay Receiver in Music Assistant updated ({', '.join(changed)})")
+            elif self.route == "vban":
+                for t in new:
+                    t.vban_id = self.ma.create_vban_receiver(t.stream_name, t.vban_port)
+                    log(f"[{t.name}] created VBAN Receiver {t.vban_id} in Music Assistant")
+            gone = [self.targets.pop(pid) for pid in remove]
+            for t in new:
+                self.targets[t.player_id] = t
+            self.save()
+        for t in gone:
+            t.stop()
+            log(f"[{t.name}] Tidal Connect device removed")
+            if t.vban_id:
+                try:
+                    self.ma.remove_provider(t.vban_id)
+                except RuntimeError as err:
+                    log(f"[{t.name}] could not clean up in Music Assistant: {err}")
+        for t in new:
+            t.start()
+        if new:
+            log_listening_ports(15)
+
+    def setup_airplay(self) -> None:
+        """Add MA's AirPlay Receiver plugin, after the user agreed on the sidebar page."""
+        if self.find_airplay():
+            return
+        self.airplay_id = self.ma.setup_airplay_receiver()
+        log(f"added the AirPlay Receiver plugin to Music Assistant ({self.airplay_id})")
+
     def disable(self, player_id: str) -> None:
         with self.lock:
             t = self.targets.pop(player_id, None)
@@ -1470,7 +1547,7 @@ class Manager:
             log(f"[{t.name}] could not clean up in Music Assistant: {err}")
 
     def overview(self) -> dict:
-        info: dict = {"token": bool(self.ma.token), "error": "", "players": []}
+        info: dict = {"token": bool(self.ma.token), "error": "", "players": [], "route": self.route}
         try:
             players = self.ma.players() if self.ma.token else []
         except RuntimeError as err:
@@ -1536,18 +1613,25 @@ def make_handler(mgr: Manager):
         def do_POST(self):
             if not self._allowed():
                 return
-            if not self.path.split("?")[0].endswith("/api/toggle"):
+            path = self.path.split("?")[0]
+            if not path.endswith(("/api/toggle", "/api/selection", "/api/setup_airplay")):
                 self.send_error(404)
                 return
             try:
                 data = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-                if data.get("enabled"):
+                if path.endswith("/api/setup_airplay"):
+                    mgr.setup_airplay()
+                elif path.endswith("/api/selection"):
+                    mgr.set_selection({str(p["player_id"]): str(p.get("name") or p["player_id"]) for p in data["players"]})
+                elif data.get("enabled"):
                     mgr.enable(str(data["player_id"]), str(data.get("name") or data["player_id"]))
                 else:
                     mgr.disable(str(data["player_id"]))
                 self._json(200, {"ok": True})
-            except (RuntimeError, KeyError, ValueError) as err:
-                log(f"toggle failed: {err}")
+            except AirPlayReceiverMissing as err:
+                self._json(409, {"ok": False, "error": str(err), "need_airplay": True})
+            except (RuntimeError, KeyError, ValueError, TypeError) as err:
+                log(f"change failed: {err}")
                 self._json(400, {"ok": False, "error": str(err)})
 
     return Handler

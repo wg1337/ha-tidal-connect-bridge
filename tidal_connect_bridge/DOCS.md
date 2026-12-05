@@ -19,7 +19,7 @@ Each switched-on player gets:
 ## Requirements
 
 - An aarch64 machine that can run 32-bit ARM programs (Raspberry Pi 4 or 5 with Home Assistant OS works), or an amd64 (x86_64) machine, where the Tidal program runs under emulation. The add-on checks this at start and says so in the log if it can't.
-- Music Assistant 2.x, with the **AirPlay Receiver** plugin set up (Settings → Plugins). For `audio_route: vban`, the VBAN Receiver plugin must be available instead.
+- Music Assistant 2.x, with the **AirPlay Receiver** plugin (Settings → Plugins). If it's missing, the add-on's page offers to set it up. For `audio_route: vban`, the VBAN Receiver plugin must be available instead.
 - The phone running Tidal must be able to reach Home Assistant on **TCP ports 2019 and up** (one port per switched-on player: the first uses 2019, the second 2020, up to 2028). Most home networks allow this already; firewalls between VLANs may not.
 
 ## Setup
@@ -34,8 +34,9 @@ The add-on also asks for access to the Home Assistant API. It uses it only to se
 ## The sidebar page
 
 - Groups are listed first, then single players.
-- When you switch one on, it takes a few seconds to set up. It then shows **Visible in Tidal**, and **Playing from Tidal** while it plays.
-- When you switch one off, the device disappears from Tidal and its receiver is removed from Music Assistant.
+- Open the **Players in the Tidal app** list and tick the players and groups you want. The chosen ones are shown in the closed list. Changes are saved when the list closes.
+- For each chosen player, AirPlay is switched on in Music Assistant's AirPlay Receiver automatically. Players that already had AirPlay switched on keep it when you remove them here.
+- A newly chosen player takes a few seconds to set up. The status below the list then shows **Visible in Tidal**, and **Playing from Tidal** while it plays.
 - Errors are shown under the player.
 
 The page is only reachable through Home Assistant.
@@ -57,7 +58,7 @@ The page is only reachable through Home Assistant.
 - **Extra AirPlay speakers:** each switched-on player also shows up as an AirPlay speaker named "<player> | Music Assistant" on iPhones and Macs in your network.
 - **Media buttons in Home Assistant** work, but Music Assistant itself refuses them for this kind of source, so Home Assistant may show a short "does not support this action" error even though Tidal skipped. The buttons in **Music Assistant's own web page** don't reach Tidal.
 - **Play after a pause** from Home Assistant, more than 10 minutes later, goes to Music Assistant only. Start Tidal from the app then.
-- **Toggling a player** restarts Music Assistant's AirPlay Receiver, which briefly cuts off anyone AirPlaying to it at that moment.
+- **Changing the selection** restarts Music Assistant's AirPlay Receiver, which briefly cuts off anyone AirPlaying to it at that moment.
 - **At most 10 devices.**
 - **Renaming a player** in Music Assistant doesn't rename its Tidal device. Switch it off and on again.
 
