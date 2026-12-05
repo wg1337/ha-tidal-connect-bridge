@@ -1092,7 +1092,9 @@ class TidalControl:
                 if pct != self.level:
                     self.level, self.from_tidal_at = pct, time.monotonic()
                     log(f"[{t.name}] Tidal volume {pct}%")
-                    t._ma(lambda ma: ma.call("players/cmd/volume_set", player_id=t.player_id, volume_level=pct))
+                    # group_volume: for a group or a sync leader the whole group follows, like MA's
+                    # group slider; for a single player it is the same as volume_set
+                    t._ma(lambda ma: ma.call("players/cmd/group_volume", player_id=t.player_id, volume_level=pct))
             if isinstance(mute, bool) and mute != self.muted:
                 first = self.muted is None
                 self.muted, self.from_tidal_at = mute, time.monotonic()
@@ -1169,7 +1171,8 @@ class TidalControl:
         except RuntimeError:
             return
         now = time.monotonic()
-        level = p.get("group_volume") if p.get("type") == "group" and p.get("group_volume") is not None else p.get("volume_level")
+        # group_volume covers groups and sync leaders (loudest member) and equals volume_level otherwise
+        level = p.get("group_volume") if p.get("group_volume") is not None else p.get("volume_level")
         muted = p.get("volume_muted")
         if isinstance(level, (int, float)) and now - self.from_tidal_at > VOLUME_ECHO_GUARD_SECONDS:
             level = int(round(level))
