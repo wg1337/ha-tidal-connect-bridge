@@ -3,8 +3,11 @@
 set -u
 log() { echo "[bridge] $*"; }
 
-if ! /armhf/lib/ld-linux-armhf.so.3 --library-path /armhf/lib/arm-linux-gnueabihf /armhf/bin/true >/dev/null 2>&1; then
-  log "ERROR: this kernel cannot run the 32-bit Tidal Connect program."
+# x86_64: the 32-bit ARM program runs under qemu user emulation
+EMU=""
+[ "$(uname -m)" = x86_64 ] && EMU=qemu-arm-static
+if ! $EMU /armhf/lib/ld-linux-armhf.so.3 --library-path /armhf/lib/arm-linux-gnueabihf /armhf/bin/true >/dev/null 2>&1; then
+  log "ERROR: this machine cannot run the 32-bit Tidal Connect program${EMU:+ (with $EMU)}."
   sleep infinity
 fi
 

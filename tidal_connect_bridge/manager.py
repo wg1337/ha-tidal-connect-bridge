@@ -59,6 +59,7 @@ WEBSOCKET_PORT_BASE = 2019  # Tidal app -> this device (open these on your firew
 VBAN_PORT_BASE = 6990  # bridge -> Music Assistant, on 127.0.0.1 only
 MAX_TARGETS = 10
 CONTROL_POLL_SECONDS = 2.0
+PROGRAM_START_TIMEOUT = 15.0  # connect to the controls at the latest this long after start
 VOLUME_ECHO_GUARD_SECONDS = 3.0  # ignore MA's volume right after we set it from Tidal
 
 AIRPLAY_FRAMES_PER_PACKET = 352
@@ -74,6 +75,8 @@ HA_MEDIA_SERVICES = {"media_next_track", "media_previous_track", "media_pause", 
 
 ARMHF = "/armhf"
 LOADER = f"{ARMHF}/lib/ld-linux-armhf.so.3"
+# On x86_64 the 32-bit ARM program runs under qemu user emulation; on ARM it runs natively.
+EMULATOR = ["qemu-arm-static"] if os.uname().machine in ("x86_64", "amd64") else []
 LIBS = ":".join(
     f"{ARMHF}{p}" for p in ("/lib/arm-linux-gnueabihf", "/usr/lib/arm-linux-gnueabihf", "/lib", "/usr/lib")
 )
@@ -595,6 +598,10 @@ class Target:
         self.restart_requested = threading.Event()  # start MA playback again (e.g. after a takeover)
         self.ha_paused_at = 0.0  # last pause pressed in Home Assistant and sent to Tidal
         self.sender: AirPlaySender | None = None
+        # The Tidal program can crash when its control socket is used before it has finished
+        # starting (seen under qemu on x86_64), so the control thread waits for this.
+        self.program_ready = threading.Event()
+        self.program_started_at = 0.0
         self.song: dict = {}  # latest song info from Tidal
         self.song_lock = threading.Lock()
         self.song_seq = 0
@@ -646,7 +653,7 @@ class Target:
         opts = self.mgr.options
         cert = f"{APPDIR}/id_certificate/IfiAudio_ZenStream.dat"  # comes with the Tidal Connect image
         cmd = [
-            LOADER, "--library-path", LIBS, APP,
+            *EMULATOR, LOADER, "--library-path", LIBS, APP,
             "--tc-certificate-path", cert,
             "--playback-device", "default",
             "--friendly-name", self.name,
@@ -669,6 +676,8 @@ class Target:
     def _run_program(self) -> None:
         env = {**os.environ, "HOME": self.home}
         while not self._stop.is_set():
+            self.program_ready.clear()
+            self.program_started_at = time.monotonic()
             try:
                 self._proc = subprocess.Popen(
                     self._command(), cwd=APPDIR, env=env,
@@ -683,6 +692,8 @@ class Target:
             assert self._proc.stdout
             for line in self._proc.stdout:
                 line = line.rstrip()
+                if "STARTED TidalConnect services" in line:
+                    self.program_ready.set()
                 if line and not NOISE.match(line):
                     print(f"[{self.name}] {line}", flush=True)
             code = self._proc.wait()
@@ -1009,6 +1020,9 @@ class TidalControl:
         next_poll = 0.0
         while not t._stop.is_set():
             if not self.sock:
+                if not t.program_ready.is_set() and time.monotonic() - t.program_started_at < PROGRAM_START_TIMEOUT:
+                    t._stop.wait(0.5)  # let the Tidal program finish starting first
+                    continue
                 try:
                     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                     s.connect(self.path)
