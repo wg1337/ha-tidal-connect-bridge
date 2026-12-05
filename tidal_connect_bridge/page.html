@@ -39,6 +39,31 @@
   .switch input:checked + .slider::before { transform: translateX(20px); }
   .switch input:disabled + .slider { opacity: .5; cursor: wait; }
   .switch input:focus-visible + .slider { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .label { font-size: 13px; color: var(--muted); margin: 0 0 6px; }
+  .select { position: relative; margin-bottom: 20px; }
+  .field { width: 100%; min-height: 48px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 40px 8px 10px; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; cursor: pointer; text-align: left; font: inherit; position: relative; }
+  .field:focus-visible, .select.open .field { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .field .ph { color: var(--muted); }
+  .field::after { content: ""; position: absolute; right: 16px; top: 50%; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: translateY(-70%) rotate(45deg); transition: transform .15s; }
+  .select.open .field::after { transform: translateY(-30%) rotate(-135deg); }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 16%, var(--card)); font-size: 13px; }
+  .chip .x { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 15px; line-height: 1; padding: 0 4px; border-radius: 50%; }
+  .chip .x:hover { color: var(--text); }
+  .menu { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 10; max-height: 60vh; overflow: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18); }
+  .opt { display: flex; align-items: center; gap: 10px; padding: 10px 14px; cursor: pointer; }
+  .opt:hover { background: color-mix(in srgb, var(--accent) 8%, var(--card)); }
+  .opt input { width: 18px; height: 18px; accent-color: var(--accent); margin: 0; }
+  .opt .meta { margin-left: auto; }
+  .saving { color: var(--muted); font-size: 13px; margin: -12px 0 16px; }
+  .modal { position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center; padding: 16px; background: rgba(0,0,0,.45); }
+  .modal[hidden] { display: none; }
+  .dialog { max-width: 440px; width: 100%; background: var(--card); color: var(--text); border-radius: 14px; padding: 20px; box-shadow: 0 12px 40px rgba(0,0,0,.3); }
+  .dialog h2 { font-size: 18px; margin: 0 0 8px; }
+  .dialog p { margin: 0 0 16px; color: var(--muted); }
+  .actions { display: flex; justify-content: flex-end; gap: 8px; }
+  .btn { font: inherit; border: 0; border-radius: 8px; padding: 8px 16px; cursor: pointer; background: transparent; color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn:disabled { opacity: .6; cursor: wait; }
   .foot { color: var(--muted); font-size: 13px; margin-top: 16px; }
   .empty { padding: 20px 16px; color: var(--muted); }
 </style>
@@ -46,84 +71,187 @@
 <body>
 <main>
   <h1>Tidal Connect</h1>
-  <p class="lead">Switch on a Music Assistant player or group to show it in the Tidal app under the same name.</p>
+  <p class="lead" id="lead">Choose the Music Assistant players and groups that show up in the Tidal app, each under its own name.</p>
   <div id="banner" class="banner" hidden></div>
-  <div id="list" class="list"><div class="empty">Loading players from Music Assistant…</div></div>
+  <p class="label">Players in the Tidal app</p>
+  <div class="select" id="select">
+    <div class="field" id="field" role="button" tabindex="0" aria-haspopup="listbox" aria-expanded="false"><span class="ph">Loading players from Music Assistant…</span></div>
+    <div class="menu" id="menu" role="listbox" aria-multiselectable="true" hidden></div>
+  </div>
+  <p class="saving" id="saving" hidden>Saving…</p>
+  <div id="list" class="list" hidden></div>
   <p class="foot" id="foot"></p>
+  <div class="modal" id="modal" hidden role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="dialog">
+      <h2 id="modal-title">Set up AirPlay Receiver?</h2>
+      <p>The add-on sends Tidal's audio to Music Assistant through its <b>AirPlay Receiver</b> plugin, which isn't set up yet. Add it to Music Assistant now? Your player selection is saved afterwards.</p>
+      <div class="actions">
+        <button class="btn" type="button" id="modal-no">Cancel</button>
+        <button class="btn primary" type="button" id="modal-yes">Set up</button>
+      </div>
+    </div>
+  </div>
 </main>
 <script>
 const listEl = document.getElementById("list");
 const bannerEl = document.getElementById("banner");
 const footEl = document.getElementById("foot");
-let busy = new Set();
+const selectEl = document.getElementById("select");
+const fieldEl = document.getElementById("field");
+const menuEl = document.getElementById("menu");
+const savingEl = document.getElementById("saving");
+let data = {players: []};
+let draft = null;   // Set of player_ids while the dropdown is open or being saved
+let saving = false;
 
 const STATE_TEXT = {
   starting: "Starting…", ready: "Visible in Tidal", playing: "Playing from Tidal", error: "Problem", off: "Off"
 };
 
 function esc(s) { return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function chosen() { return draft || new Set(data.players.filter(p => p.enabled).map(p => p.player_id)); }
+function byId(id) { return data.players.find(p => p.player_id === id); }
+function sorted(ps) { return [...ps].sort((a, b) => (a.type !== "group") - (b.type !== "group") || String(a.name).localeCompare(String(b.name))); }
 
-function row(p) {
-  const state = p.enabled ? (p.state || "starting") : "";
-  const meta = p.enabled
-    ? `<span class="dot ${esc(state)}"></span>${esc(STATE_TEXT[state] || state)}`
-    : (p.available === false ? "Unavailable in Music Assistant" : "Not shown in Tidal");
-  const err = p.enabled && p.error ? `<div class="err">${esc(p.error)}</div>` : "";
-  const dis = busy.has(p.player_id) ? "disabled" : "";
-  return `<div class="row">
-    <div class="info"><div class="name">${esc(p.name)}</div><div class="meta">${meta}</div>${err}</div>
-    <label class="switch" aria-label="Show ${esc(p.name)} in Tidal">
-      <input type="checkbox" data-id="${esc(p.player_id)}" data-name="${esc(p.name)}" ${p.enabled ? "checked" : ""} ${dis}>
-      <span class="slider"></span>
-    </label>
-  </div>`;
+function renderField() {
+  const ids = [...chosen()];
+  if (!data.players.length && !ids.length) { fieldEl.innerHTML = `<span class="ph">No players found in Music Assistant.</span>`; return; }
+  if (!ids.length) { fieldEl.innerHTML = `<span class="ph">Choose players…</span>`; return; }
+  fieldEl.innerHTML = sorted(ids.map(id => byId(id) || {player_id: id, name: id})).map(p =>
+    `<span class="chip">${esc(p.name)}<button class="x" type="button" data-remove="${esc(p.player_id)}" aria-label="Remove ${esc(p.name)}" ${saving ? "disabled" : ""}>×</button></span>`
+  ).join("");
 }
 
-function render(data) {
+function renderMenu() {
+  const set = chosen();
+  const opt = p => `<label class="opt"><input type="checkbox" data-id="${esc(p.player_id)}" ${set.has(p.player_id) ? "checked" : ""}>
+    <span>${esc(p.name)}</span>${p.available === false ? `<span class="meta">unavailable</span>` : ""}</label>`;
+  const groups = sorted(data.players.filter(p => p.type === "group"));
+  const players = sorted(data.players.filter(p => p.type !== "group"));
+  let html = "";
+  if (groups.length) html += `<div class="section">Groups</div>` + groups.map(opt).join("");
+  if (players.length) html += `<div class="section">Players</div>` + players.map(opt).join("");
+  menuEl.innerHTML = html || `<div class="empty">No players found in Music Assistant.</div>`;
+}
+
+function renderList() {
+  const on = sorted(data.players.filter(p => p.enabled));
+  listEl.hidden = !on.length;
+  listEl.innerHTML = `<div class="section">Status</div>` + on.map(p => {
+    const state = p.state || "starting";
+    const err = p.error ? `<div class="err">${esc(p.error)}</div>` : "";
+    return `<div class="row"><div class="info"><div class="name">${esc(p.name)}</div>
+      <div class="meta"><span class="dot ${esc(state)}"></span>${esc(STATE_TEXT[state] || state)} · port ${esc(p.port ?? "")}</div>${err}</div></div>`;
+  }).join("");
+}
+
+const leadEl = document.getElementById("lead");
+function savingText() {
+  return data.route === "vban" ? "Saving… (creating or removing VBAN Receivers in Music Assistant)"
+                               : "Saving… (Music Assistant's AirPlay Receiver restarts briefly)";
+}
+
+function render() {
+  leadEl.textContent = "Choose the Music Assistant players and groups that show up in the Tidal app, each under its own name. " +
+    (data.route === "vban" ? "Each one gets its own VBAN Receiver in Music Assistant automatically (audio_route: vban, no song info)."
+                           : "AirPlay is switched on for them in Music Assistant automatically.");
   bannerEl.hidden = !data.error;
   bannerEl.textContent = data.error || "";
-  const groups = data.players.filter(p => p.type === "group");
-  const players = data.players.filter(p => p.type !== "group");
-  let html = "";
-  if (groups.length) html += `<div class="section">Groups</div>` + groups.map(row).join("");
-  if (players.length) html += `<div class="section">Players</div>` + players.map(row).join("");
-  listEl.innerHTML = html || `<div class="empty">No players found in Music Assistant.</div>`;
+  renderField();
+  if (!menuEl.hidden) renderMenu();
+  renderList();
   footEl.textContent = `The Tidal app connects to this Home Assistant on TCP ports ${data.ports}. Allow them on your firewall if devices bounce back to "This device".`;
 }
 
 async function refresh() {
   try {
     const r = await fetch("api/players", {cache: "no-store"});
-    render(await r.json());
+    data = await r.json();
+    render();
   } catch (e) {
     bannerEl.hidden = false;
     bannerEl.textContent = "Cannot reach the bridge add-on: " + e;
   }
 }
 
-listEl.addEventListener("change", async (ev) => {
-  const input = ev.target.closest("input[type=checkbox]");
-  if (!input) return;
-  const id = input.dataset.id;
-  busy.add(id);
-  input.disabled = true;
+const modalEl = document.getElementById("modal");
+function askSetupAirplay() {
+  return new Promise(resolve => {
+    const yes = document.getElementById("modal-yes"), no = document.getElementById("modal-no");
+    const done = ok => { modalEl.hidden = true; yes.onclick = no.onclick = null; resolve(ok); };
+    yes.onclick = () => done(true); no.onclick = () => done(false);
+    modalEl.hidden = false; yes.focus();
+  });
+}
+
+async function post(path, body) {
+  const r = await fetch(path, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  return r.json();
+}
+
+async function save(ids) {
+  const current = new Set(data.players.filter(p => p.enabled).map(p => p.player_id));
+  if (ids.size === current.size && [...ids].every(id => current.has(id))) { draft = null; render(); return; }
+  saving = true; savingEl.textContent = savingText(); savingEl.hidden = false; renderField();
   try {
-    const r = await fetch("api/toggle", {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({player_id: id, name: input.dataset.name, enabled: input.checked})
-    });
-    const res = await r.json();
-    if (!res.ok) { bannerEl.hidden = false; bannerEl.textContent = res.error; }
+    const body = {players: [...ids].map(id => ({player_id: id, name: (byId(id) || {}).name || id}))};
+    let res = await post("api/selection", body);
+    if (!res.ok && res.need_airplay && await askSetupAirplay()) {
+      savingEl.textContent = "Setting up the AirPlay Receiver in Music Assistant…";
+      res = await post("api/setup_airplay", {});
+      if (res.ok) {
+        savingEl.textContent = savingText();
+        res = await post("api/selection", body);
+      }
+    }
+    if (!res.ok) { bannerEl.hidden = false; bannerEl.textContent = res.error; } else { bannerEl.hidden = true; }
   } catch (e) {
     bannerEl.hidden = false; bannerEl.textContent = "Request failed: " + e;
   } finally {
-    busy.delete(id);
-    refresh();
+    saving = false; savingEl.hidden = true; draft = null;
+    savingEl.textContent = savingText();
+    await refresh();
   }
+}
+
+function openMenu() {
+  if (saving) return;
+  draft = new Set(chosen());
+  renderMenu();
+  menuEl.hidden = false; selectEl.classList.add("open"); fieldEl.setAttribute("aria-expanded", "true");
+}
+function closeMenu() {
+  if (menuEl.hidden) return;
+  menuEl.hidden = true; selectEl.classList.remove("open"); fieldEl.setAttribute("aria-expanded", "false");
+  save(draft);
+}
+
+fieldEl.addEventListener("click", ev => {
+  const x = ev.target.closest("[data-remove]");
+  if (x) {
+    ev.stopPropagation();
+    if (saving) return;
+    const ids = new Set(chosen()); ids.delete(x.dataset.remove);
+    if (!menuEl.hidden) { draft = ids; renderField(); renderMenu(); } else { draft = ids; save(ids); }
+    return;
+  }
+  menuEl.hidden ? openMenu() : closeMenu();
+});
+fieldEl.addEventListener("keydown", ev => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); fieldEl.click(); } });
+menuEl.addEventListener("change", ev => {
+  const input = ev.target.closest("input[type=checkbox]");
+  if (!input) return;
+  input.checked ? draft.add(input.dataset.id) : draft.delete(input.dataset.id);
+  renderField();
+});
+document.addEventListener("click", ev => { if (!selectEl.contains(ev.target)) closeMenu(); });
+document.addEventListener("keydown", ev => {
+  if (ev.key !== "Escape") return;
+  if (!modalEl.hidden) document.getElementById("modal-no").click(); else closeMenu();
 });
 
 refresh();
-setInterval(refresh, 3000);
+setInterval(() => { if (menuEl.hidden && !saving) refresh(); }, 3000);
 </script>
 </body>
 </html>
