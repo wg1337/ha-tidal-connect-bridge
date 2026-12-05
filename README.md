@@ -13,7 +13,7 @@ Full instructions are on the add-on's **Documentation** tab ([DOCS.md](tidal_con
 
 ## Requirements
 
-- Home Assistant OS or Supervised on a **64-bit Raspberry Pi or other aarch64 machine that can run 32-bit ARM programs** (Raspberry Pi 4 and 5 can).
+- Home Assistant OS or Supervised on a **64-bit Raspberry Pi or other aarch64 machine that can run 32-bit ARM programs** (Raspberry Pi 4 and 5 can), or on an **amd64 (x86_64)** machine, where the Tidal program runs under emulation.
 - Music Assistant 2.x with the **AirPlay Receiver** plugin.
 
 ## Disclaimer

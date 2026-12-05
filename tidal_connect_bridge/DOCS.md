@@ -18,7 +18,7 @@ Each switched-on player gets:
 
 ## Requirements
 
-- An aarch64 machine that can run 32-bit ARM programs (Raspberry Pi 4 or 5 with Home Assistant OS works). The add-on checks this at start and says so in the log if it can't.
+- An aarch64 machine that can run 32-bit ARM programs (Raspberry Pi 4 or 5 with Home Assistant OS works), or an amd64 (x86_64) machine, where the Tidal program runs under emulation. The add-on checks this at start and says so in the log if it can't.
 - Music Assistant 2.x, with the **AirPlay Receiver** plugin set up (Settings → Plugins). For `audio_route: vban`, the VBAN Receiver plugin must be available instead.
 - The phone running Tidal must be able to reach Home Assistant on **TCP ports 2019 and up** (one port per switched-on player: the first uses 2019, the second 2020, up to 2028). Most home networks allow this already; firewalls between VLANs may not.
 

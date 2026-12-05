@@ -74,6 +74,8 @@ HA_MEDIA_SERVICES = {"media_next_track", "media_previous_track", "media_pause", 
 
 ARMHF = "/armhf"
 LOADER = f"{ARMHF}/lib/ld-linux-armhf.so.3"
+# On x86_64 the 32-bit ARM program runs under qemu user emulation; on ARM it runs natively.
+EMULATOR = ["qemu-arm-static"] if os.uname().machine in ("x86_64", "amd64") else []
 LIBS = ":".join(
     f"{ARMHF}{p}" for p in ("/lib/arm-linux-gnueabihf", "/usr/lib/arm-linux-gnueabihf", "/lib", "/usr/lib")
 )
@@ -646,7 +648,7 @@ class Target:
         opts = self.mgr.options
         cert = f"{APPDIR}/id_certificate/IfiAudio_ZenStream.dat"  # comes with the Tidal Connect image
         cmd = [
-            LOADER, "--library-path", LIBS, APP,
+            *EMULATOR, LOADER, "--library-path", LIBS, APP,
             "--tc-certificate-path", cert,
             "--playback-device", "default",
             "--friendly-name", self.name,
